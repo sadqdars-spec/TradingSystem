@@ -13,7 +13,7 @@ services:
       - timescale_data:/var/lib/postgresql/data
       - ./scripts/setup-db.sql:/docker-entrypoint-initdb.d/setup.sql
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-trading_user}" ]
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-trading_user} -d ${POSTGRES_DB:-trading_db}" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -85,6 +85,7 @@ services:
       - SMTP_USER=${SMTP_USER}
       - SMTP_PASSWORD=${SMTP_PASSWORD}
       - ALERT_EMAIL_TO=${ALERT_EMAIL_TO}
+      - SERVER_API_KEY=${SERVER_API_KEY:-dev-local-key}
     ports:
       - "8000:8000"
     volumes:
@@ -118,6 +119,7 @@ services:
       - BINANCE_API_KEY=${BINANCE_API_KEY}
       - BINANCE_API_SECRET=${BINANCE_API_SECRET}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SERVER_API_KEY=${SERVER_API_KEY:-dev-local-key}
     volumes:
       - ./backend:/app
     depends_on:
@@ -138,11 +140,28 @@ services:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-trading_user}:${POSTGRES_PASSWORD:-trading_pass}@timescaledb:5432/${POSTGRES_DB:-trading_db}
       - REDIS_URL=redis://redis:6379
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SERVER_API_KEY=${SERVER_API_KEY:-dev-local-key}
     volumes:
       - ./backend:/app
     depends_on:
       - backend
       - redis
+    profiles:
+      - monitoring
+
+  # Prometheus (optional monitoring)
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: trading_prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+    networks:
+      - trading_network
     profiles:
       - monitoring
 
@@ -163,6 +182,24 @@ services:
       - trading_network
     profiles:
       - monitoring
+
+  # Frontend (development)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: trading_frontend
+    environment:
+      - REACT_APP_API_KEY=${SERVER_API_KEY:-dev-local-key}
+      - REACT_APP_API_URL=${REACT_APP_API_URL:-http://backend:8000}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+    depends_on:
+      - backend
+    networks:
+      - trading_network
 
 volumes:
   timescale_data:

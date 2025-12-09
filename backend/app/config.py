@@ -1,14 +1,13 @@
-"""
-Configuration management for the trading system.
-Uses pydantic-settings for type-safe configuration from environment variables.
-"""
 from typing import List, Optional
-from pydantic import Field, validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Application settings loaded from environment variables."""
+    """
+    Application settings loaded from environment variables.
+    For production, it's recommended to use a secrets management vault.
+    """
     
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -22,6 +21,9 @@ class Settings(BaseSettings):
     environment: str = Field(default="development", description="Environment: development, staging, production")
     log_level: str = Field(default="INFO", description="Logging level")
     app_name: str = Field(default="Trading System", description="Application name")
+
+    # Security
+    server_api_key: Optional[str] = Field(default=None, description="API key for securing server-to-server communication")
     
     # Database
     database_url: str = Field(default="postgresql://trading_user:trading_pass@timescaledb:5432/trading_db", description="PostgreSQL connection URL")
@@ -91,6 +93,11 @@ class Settings(BaseSettings):
     prediction_interval: int = Field(default=60, description="Prediction interval (seconds)")
     max_workers: int = Field(default=4, description="Max concurrent workers")
     
+    # Multi-Timeframe Configuration
+    data_timeframes: List[str] = Field(default=["1m", "5m", "1h", "4h", "1d"], description="Timeframes to collect")
+    micro_agent_timeframe: str = Field(default="5m", description="Timeframe for micro agent")
+    macro_agent_timeframe: str = Field(default="4h", description="Timeframe for macro agent")
+    
     # Backtesting
     backtest_start_date: str = Field(default="2024-05-01", description="Backtest start date")
     backtest_end_date: str = Field(default="2024-11-01", description="Backtest end date")
@@ -99,32 +106,51 @@ class Settings(BaseSettings):
     
     # Monitored Symbols
     crypto_symbols: List[str] = Field(
-        default=["BTCUSDT", "ETHUSDT", "BNBUSDT", "ADAUSDT", "SOLUSDT"],
-        description="Crypto symbols to monitor"
+        default=[
+            "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT",
+            "ADAUSDT", "AVAXUSDT", "DOGEUSDT", "DOTUSDT", "MATICUSDT",
+            "LINKUSDT", "SHIBUSDT", "LTCUSDT", "TRXUSDT", "ATOMUSDT",
+            "UNIUSDT", "ETCUSDT", "XLMUSDT", "FILUSDT", "APTUSDT"
+        ],
+        description="Top 20 crypto symbols to monitor"
     )
     stock_symbols: List[str] = Field(
         default=["AAPL", "GOOGL", "MSFT", "TSLA", "NVDA"],
         description="Stock symbols to monitor"
     )
     
-    @validator("prediction_horizon")
-    def validate_horizon(cls, v):
+    @property
+    def is_production(self) -> bool:
+        """Check if running in production."""
+        return self.environment.lower() == "production"
+
+    @property
+    def is_development(self) -> bool:
+        """Check if running in development."""
+        return self.environment.lower() == "development"
+
+    @field_validator("prediction_horizon")
+    def validate_horizon(cls, v: str) -> str:
         """Validate prediction horizon."""
         valid_horizons = ["1m", "5m", "15m", "1h", "4h", "1d"]
         if v not in valid_horizons:
             raise ValueError(f"Invalid horizon {v}. Must be one of {valid_horizons}")
         return v
     
-    @property
-    def is_production(self) -> bool:
-        """Check if running in production."""
-        return self.environment.lower() == "production"
-    
-    @property
-    def is_development(self) -> bool:
-        """Check if running in development."""
-        return self.environment.lower() == "development"
+    @model_validator(mode='after')
+    def check_production_secrets(self) -> 'Settings':
+        """Ensure critical secrets are set in production."""
+        if self.is_production:
+            critical_secrets = {
+                "server_api_key": self.server_api_key,
+                "binance_api_key": self.binance_api_key,
+                "binance_api_secret": self.binance_api_secret,
+            }
+            for name, value in critical_secrets.items():
+                if not value:
+                    raise ValueError(f"CRITICAL: '{name}' secret must be set in production environment.")
+        return self
 
 
-# Global settings instance
+# Create a module-level settings instance for easy imports across the app
 settings = Settings()
